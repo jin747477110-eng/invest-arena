@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 
 interface RankingItem {
   userId: string;
   slug: string;
-  name: string;
   nickname: string;
+  bio: string;
   totalAsset: number;
   initCapital: number;
   returnRate: number;
@@ -23,99 +23,126 @@ interface Report {
   createdAt: string;
 }
 
+interface RecordItem {
+  label: string;
+  nickname: string;
+  value: string;
+  desc: string;
+  tone?: "gold" | "green" | "red" | "blue";
+}
+
 export default function HallOfFamePage() {
   const [rankings, setRankings] = useState<RankingItem[]>([]);
-  const [records, setRecords] = useState<{
-    highestReturn: { nickname: string; value: number } | null;
-    lowestReturn: { nickname: string; value: number } | null;
-    mostReports: { nickname: string; value: number } | null;
-    biggestGain: { nickname: string; value: number; note: string } | null;
-  }>({ highestReturn: null, lowestReturn: null, mostReports: null, biggestGain: null });
+  const [reports, setReports] = useState<Report[]>([]);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     async function load() {
-      const [rankRes, reportsRes] = await Promise.all([
-        fetch("/api/ranking"),
-        fetch("/api/reports"),
-      ]);
-      const ranks: RankingItem[] = await rankRes.json();
-      const allReports: Report[] = await reportsRes.json();
-
-      setRankings(ranks);
-
-      // Compute records
-      const sorted = [...ranks].sort((a, b) => b.returnRate - a.returnRate);
-      if (sorted.length > 0) {
-        setRecords((prev) => ({
-          ...prev,
-          highestReturn: { nickname: sorted[0].nickname, value: sorted[0].returnRate },
-          lowestReturn: { nickname: sorted[sorted.length - 1].nickname, value: sorted[sorted.length - 1].returnRate },
-          mostReports: ranks.reduce(
-            (best, r) => (r.reportCount > (best?.value || 0) ? { nickname: r.nickname, value: r.reportCount } : best),
-            null as { nickname: string; value: number } | null
-          ),
-        }));
+      try {
+        const [rankRes, reportsRes] = await Promise.all([fetch("/api/ranking"), fetch("/api/reports")]);
+        setRankings(await rankRes.json());
+        setReports(await reportsRes.json());
+      } catch (e) {
+        console.error(e);
       }
-
-      // Biggest single-day gain (vs previous report)
-      let biggest: { nickname: string; value: number; note: string } | null = null;
-      const rankingsMap = new Map(ranks.map((r) => [r.userId, r]));
-      const userReports = new Map<string, Report[]>();
-      for (const r of allReports) {
-        if (!userReports.has(r.userId)) userReports.set(r.userId, []);
-        userReports.get(r.userId)!.push(r);
-      }
-
-      for (const [userId, reps] of userReports) {
-        const user = rankingsMap.get(userId);
-        if (!user) continue;
-        const sorted = reps.sort((a, b) => a.date.localeCompare(b.date));
-        for (let i = 1; i < sorted.length; i++) {
-          const change = ((sorted[i].totalAsset - sorted[i - 1].totalAsset) / user.initCapital) * 100;
-          if (!biggest || change > biggest.value) {
-            biggest = { nickname: user.nickname, value: Math.round(change * 100) / 100, note: sorted[i].note || sorted[i].date };
-          }
-        }
-      }
-
-      setRecords((prev) => ({ ...prev, biggestGain: biggest }));
+      setLoading(false);
     }
     load();
   }, []);
+
+  const records = useMemo<RecordItem[]>(() => {
+    if (rankings.length === 0) return [];
+    const byUser = new Map(rankings.map((r) => [r.userId, r]));
+    const grouped = new Map<string, Report[]>();
+    for (const report of reports) {
+      if (!grouped.has(report.userId)) grouped.set(report.userId, []);
+      grouped.get(report.userId)!.push(report);
+    }
+
+    let biggestGain: RecordItem | null = null;
+    let biggestDrop: RecordItem | null = null;
+    let bestComeback: RecordItem | null = null;
+
+    for (const [userId, list] of grouped) {
+      const user = byUser.get(userId);
+      if (!user) continue;
+      const sorted = [...list].sort((a, b) => a.date.localeCompare(b.date));
+      let lowRate = Infinity;
+      for (let i = 0; i < sorted.length; i++) {
+        const currentRate = ((sorted[i].totalAsset - user.initCapital) / user.initCapital) * 100;
+        lowRate = Math.min(lowRate, currentRate);
+        const comeback = currentRate - lowRate;
+        if (Number.isFinite(comeback) && (!bestComeback || comeback > parseFloat(bestComeback.value))) {
+          bestComeback = {
+            label: "最强修复力",
+            nickname: user.nickname,
+            value: comeback.toFixed(2),
+            desc: "从阶段低点反弹幅度",
+            tone: "blue",
+          };
+        }
+        if (i === 0) continue;
+        const change = ((sorted[i].totalAsset - sorted[i - 1].totalAsset) / user.initCapital) * 100;
+        if (!biggestGain || change > parseFloat(biggestGain.value)) {
+          biggestGain = { label: "单日最大涨幅", nickname: user.nickname, value: change.toFixed(2), desc: sorted[i].note || sorted[i].date, tone: "green" };
+        }
+        if (!biggestDrop || change < parseFloat(biggestDrop.value)) {
+          biggestDrop = { label: "单日最大回撤", nickname: user.nickname, value: change.toFixed(2), desc: sorted[i].note || sorted[i].date, tone: "red" };
+        }
+      }
+    }
+
+    const sorted = [...rankings].sort((a, b) => b.returnRate - a.returnRate);
+    const mostReports = rankings.reduce((best, item) => (item.reportCount > best.reportCount ? item : best), rankings[0]);
+    const richest = rankings.reduce((best, item) => (item.totalAsset > best.totalAsset ? item : best), rankings[0]);
+
+    return [
+      { label: "当前冠军", nickname: sorted[0].nickname, value: `${sorted[0].returnRate >= 0 ? "+" : ""}${sorted[0].returnRate}%`, desc: sorted[0].bio || "收益率第一", tone: "gold" },
+      { label: "暂时垫底", nickname: sorted[sorted.length - 1].nickname, value: `${sorted[sorted.length - 1].returnRate >= 0 ? "+" : ""}${sorted[sorted.length - 1].returnRate}%`, desc: "反向参考价值", tone: "red" },
+      { label: "报数劳模", nickname: mostReports.nickname, value: `${mostReports.reportCount} 次`, desc: "记录最勤快", tone: "blue" },
+      { label: "资产最高", nickname: richest.nickname, value: `¥${richest.totalAsset.toLocaleString()}`, desc: "当前账户总资产最高", tone: "gold" },
+      ...(biggestGain ? [biggestGain] : []),
+      ...(biggestDrop ? [biggestDrop] : []),
+      ...(bestComeback ? [bestComeback] : []),
+    ];
+  }, [rankings, reports]);
+
+  const toneClass = {
+    gold: "text-gold-400 border-gold-500/40 bg-gold-500/5",
+    green: "text-green-400 border-green-500/30 bg-green-500/5",
+    red: "text-red-400 border-red-500/30 bg-red-500/5",
+    blue: "text-blue-400 border-blue-500/30 bg-blue-500/5",
+  };
+
+  if (loading) {
+    return <div className="min-h-screen bg-surface-950 flex items-center justify-center text-gold-400">加载中...</div>;
+  }
 
   return (
     <div className="min-h-screen bg-surface-950 pb-20">
       <nav className="bg-surface-900/80 backdrop-blur border-b border-gray-800 sticky top-0 z-50">
         <div className="max-w-2xl mx-auto px-4 py-3 flex items-center justify-between">
-          <Link href="/" className="text-gray-400 hover:text-white transition-colors text-sm">← 返回排名</Link>
-          <span className="text-white font-bold text-sm">🏛️ 名人堂</span>
-          <div className="w-12" />
+          <Link href="/" className="text-gray-400 hover:text-white text-sm">← 返回排行榜</Link>
+          <span className="text-white font-bold text-sm">名人堂</span>
+          <div className="w-20" />
         </div>
       </nav>
 
-      <div className="max-w-2xl mx-auto px-4 pt-5">
-        <div className="text-center mb-6">
-          <div className="text-5xl mb-2">🏛️</div>
-          <h1 className="text-xl font-bold text-white">名人堂</h1>
-          <p className="text-gray-500 text-xs mt-1">传奇在此永存</p>
-        </div>
+      <main className="max-w-2xl mx-auto px-4 pt-5">
+        <section className="text-center mb-6">
+          <p className="text-gold-400 text-xs font-bold tracking-[0.2em] mb-2">HALL OF FAME</p>
+          <h1 className="text-white text-2xl font-black">赛季荣誉墙</h1>
+          <p className="text-gray-500 text-sm mt-2">记录领先、波动、勤奋和高光时刻。</p>
+        </section>
 
-        {/* Current Rankings as Hall */}
-        <div className="bg-surface-900 rounded-xl p-4 border border-gray-800 mb-5">
-          <h2 className="text-white font-bold text-sm mb-3">🏆 当前赛季排名</h2>
+        <section className="bg-surface-900 rounded-xl p-4 border border-gray-800 mb-5">
+          <h2 className="text-white font-bold text-sm mb-3">当前排名</h2>
           <div className="space-y-2">
             {rankings.map((r, i) => (
-              <Link
-                key={r.userId}
-                href={`/player/${r.slug}`}
-                className="flex items-center justify-between bg-surface-800 rounded-lg p-3 hover:bg-surface-800/60 transition-colors"
-              >
-                <div className="flex items-center gap-3">
-                  <span className="text-xl">{["🥇", "🥈", "🥉", "4️⃣"][i]}</span>
-                  <div>
-                    <p className="text-white text-sm font-bold">{r.nickname}</p>
-                    <p className="text-gray-500 text-[10px]">{r.reportCount || 0}次报数</p>
-                  </div>
+              <Link key={r.userId} href={`/player/${r.slug}`} className="flex items-center justify-between bg-surface-800 rounded-lg p-3 hover:bg-surface-800/70">
+                <div className="min-w-0">
+                  <p className="text-white text-sm font-bold truncate">#{i + 1} {r.nickname}</p>
+                  <p className="text-gray-500 text-[10px] truncate">{r.bio || `${r.reportCount || 0} 次报数`}</p>
                 </div>
                 <span className={`text-lg font-extrabold ${r.returnRate >= 0 ? "text-green-400" : "text-red-400"}`}>
                   {r.returnRate >= 0 ? "+" : ""}{r.returnRate}%
@@ -123,50 +150,21 @@ export default function HallOfFamePage() {
               </Link>
             ))}
           </div>
-        </div>
+        </section>
 
-        {/* Records */}
-        <div className="bg-surface-900 rounded-xl p-4 border border-gray-800">
-          <h2 className="text-white font-bold text-sm mb-3">📊 赛季之最</h2>
-          <div className="space-y-2">
-            <RecordRow emoji="🚀" label="最高收益率" record={records.highestReturn} suffix="%" />
-            <RecordRow emoji="📉" label="最低收益率" record={records.lowestReturn} suffix="%  😅" />
-            <RecordRow emoji="🔄" label="报数最多" record={records.mostReports} suffix="次" />
-            <RecordRow emoji="💥" label="单日最大涨幅" record={records.biggestGain} suffix="%" />
-          </div>
-          {!records.highestReturn && (
-            <p className="text-gray-600 text-xs text-center py-4">还没有数据，等开赛吧</p>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function RecordRow({
-  emoji,
-  label,
-  record,
-  suffix,
-}: {
-  emoji: string;
-  label: string;
-  record: { nickname: string; value: number } | null;
-  suffix: string;
-}) {
-  if (!record) return null;
-  return (
-    <div className="flex items-center justify-between bg-surface-800 rounded-lg p-3">
-      <div className="flex items-center gap-2">
-        <span className="text-base">{emoji}</span>
-        <span className="text-gray-400 text-xs">{label}</span>
-      </div>
-      <div className="text-right">
-        <span className="text-white text-sm font-bold">{record.nickname}</span>
-        <span className="text-gold-400 text-sm font-bold ml-2">
-          {record.value >= 0 ? "+" : ""}{record.value}{suffix}
-        </span>
-      </div>
+        <section className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {records.map((record) => (
+            <div key={`${record.label}-${record.nickname}`} className={`rounded-xl border p-4 ${toneClass[record.tone || "gold"]}`}>
+              <p className="text-xs text-gray-400 mb-2">{record.label}</p>
+              <div className="flex items-baseline justify-between gap-3">
+                <h3 className="text-white font-bold truncate">{record.nickname}</h3>
+                <span className="text-lg font-black whitespace-nowrap">{record.value}</span>
+              </div>
+              <p className="text-gray-500 text-xs mt-2 truncate">{record.desc}</p>
+            </div>
+          ))}
+        </section>
+      </main>
     </div>
   );
 }
