@@ -9,3 +9,5 @@ next-env.d.ts
 .vercel
 .open-next
 .wrangler
+outputs/
+tmp/

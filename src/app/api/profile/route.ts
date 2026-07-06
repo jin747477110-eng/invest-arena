@@ -20,6 +20,7 @@ export async function GET(request: NextRequest) {
     nickname: user.nickname,
     bio: user.bio,
     initCapital: user.initCapital,
+    avatarUrl: user.avatarUrl,
   });
 }
 
@@ -45,5 +46,6 @@ export async function PUT(request: NextRequest) {
     nickname: updated.nickname,
     bio: updated.bio,
     initCapital: updated.initCapital,
+    avatarUrl: updated.avatarUrl,
   });
 }

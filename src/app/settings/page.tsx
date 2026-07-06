@@ -6,12 +6,14 @@ import Link from "next/link";
 interface Profile {
   nickname: string;
   bio: string;
+  avatarUrl: string;
 }
 
 export default function SettingsPage() {
-  const [profile, setProfile] = useState<Profile>({ nickname: "", bio: "" });
+  const [profile, setProfile] = useState<Profile>({ nickname: "", bio: "", avatarUrl: "" });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [avatarUploading, setAvatarUploading] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
@@ -21,7 +23,7 @@ export default function SettingsPage() {
         const res = await fetch("/api/profile");
         if (!res.ok) throw new Error("load failed");
         const data = await res.json();
-        setProfile({ nickname: data.nickname || "", bio: data.bio || "" });
+        setProfile({ nickname: data.nickname || "", bio: data.bio || "", avatarUrl: data.avatarUrl || "" });
       } catch {
         setError("资料加载失败，请确认已经登录");
       }
@@ -29,6 +31,34 @@ export default function SettingsPage() {
     }
     load();
   }, []);
+
+  async function handleAvatarUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setError("只能上传图片文件");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setError("头像图片不能超过 2MB");
+      return;
+    }
+    setAvatarUploading(true);
+    setError("");
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const res = await fetch("/api/profile/avatar", { method: "POST", body: form });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "上传失败");
+      setProfile((prev) => ({ ...prev, avatarUrl: data.avatarUrl }));
+      setMessage("头像已更新");
+    } catch (e: any) {
+      setError(e.message || "头像上传失败");
+    }
+    setAvatarUploading(false);
+    e.target.value = "";
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -46,7 +76,7 @@ export default function SettingsPage() {
       if (!res.ok) {
         setError(data.error || "保存失败");
       } else {
-        setProfile({ nickname: data.nickname || "", bio: data.bio || "" });
+        setProfile({ nickname: data.nickname || "", bio: data.bio || "", avatarUrl: data.avatarUrl || profile.avatarUrl });
         setMessage("已保存，排行榜和个人页会同步显示");
       }
     } catch {
@@ -76,6 +106,22 @@ export default function SettingsPage() {
           <p className="text-gray-500 text-sm mb-5">昵称会显示在排行榜、个人页和名人堂；个性签名展示在个人主页。</p>
 
           <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="flex flex-col items-center gap-3 pb-3">
+              <label className="text-gray-400 text-sm">头像</label>
+              <div className="w-24 h-24 rounded-full bg-surface-800 border-2 border-gray-700 overflow-hidden flex items-center justify-center">
+                {profile.avatarUrl ? (
+                  <img src={profile.avatarUrl} alt="头像" className="w-full h-full object-cover" />
+                ) : (
+                  <span className="text-3xl text-gray-600">👤</span>
+                )}
+              </div>
+              <label className={`px-4 py-1.5 rounded-lg text-sm font-semibold cursor-pointer transition-colors ${avatarUploading ? "bg-gray-600 text-gray-300" : "bg-gold-500 hover:bg-gold-400 text-black"}`}>
+                {avatarUploading ? "上传中..." : "更换头像"}
+                <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleAvatarUpload} className="hidden" disabled={avatarUploading} />
+              </label>
+              <p className="text-gray-600 text-xs">JPG/PNG/WebP，不超过 2MB</p>
+            </div>
+
             <div>
               <label className="block text-gray-400 text-sm mb-1.5">显示昵称</label>
               <input
