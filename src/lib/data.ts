@@ -1,13 +1,14 @@
-﻿const SUPABASE_URL = "https://ynvqbbngmirvtmpnfepe.supabase.co";
-const SUPABASE_KEY = "sb_publishable_4Ch2vILw8eFcqEmbGoVYkQ_sZf6h_7-";
+import "server-only";
+import { getBackendKey, SUPABASE_URL } from "./supabase-server";
 
 export const REPORT_BACKFILL_DAYS = 7;
 export const SCREENSHOT_BUCKET = "report-screenshots";
 
 function headers(extra?: Record<string, string>) {
+  const key = getBackendKey();
   return {
-    apikey: SUPABASE_KEY,
-    Authorization: `Bearer ${SUPABASE_KEY}`,
+    apikey: key,
+    Authorization: `Bearer ${key}`,
     "Content-Type": "application/json",
     ...extra,
   };
@@ -19,8 +20,7 @@ async function restGet(path: string) {
     cache: "no-store",
   });
   if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Supabase GET ${path} failed [${res.status}]: ${text}`);
+    throw new Error(`Supabase GET failed [${res.status}]`);
   }
   return res.json();
 }
@@ -33,8 +33,7 @@ async function restPost(path: string, body: any, prefer = "return=minimal") {
     cache: "no-store",
   });
   if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Supabase POST ${path} failed [${res.status}]: ${text}`);
+    throw new Error(`Supabase POST failed [${res.status}]`);
   }
   if (prefer.includes("representation")) return res.json();
   return null;
@@ -48,8 +47,7 @@ async function restPatch(path: string, body: any) {
     cache: "no-store",
   });
   if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Supabase PATCH ${path} failed [${res.status}]: ${text}`);
+    throw new Error(`Supabase PATCH failed [${res.status}]`);
   }
   const data = await res.json();
   return data?.[0] || null;
@@ -62,8 +60,7 @@ async function restDelete(path: string) {
     cache: "no-store",
   });
   if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Supabase DELETE ${path} failed [${res.status}]: ${text}`);
+    throw new Error(`Supabase DELETE failed [${res.status}]`);
   }
   return true;
 }
@@ -85,7 +82,6 @@ export interface User {
   slug: string;
   name: string;
   nickname: string;
-  password: string;
   bio: string;
   initCapital: number;
   avatarUrl: string;
@@ -140,7 +136,6 @@ interface UserRow {
   slug: string;
   name: string;
   nickname: string;
-  password: string;
   bio: string;
   initcapital: number;
   avatarurl?: string;
@@ -153,7 +148,6 @@ interface ReportRow {
   date: string;
   totalasset: number;
   note: string;
-  screenshoturl?: string;
   screenshotpath?: string;
   createdat: string;
 }
@@ -226,7 +220,6 @@ function mapUser(u: UserRow): User {
     slug: u.slug,
     name: u.name,
     nickname: u.nickname,
-    password: u.password,
     bio: u.bio || "",
     initCapital: u.initcapital || 10000,
     avatarUrl: u.avatarurl || "",
@@ -259,7 +252,7 @@ function mapReport(row: ReportRow, trades: ReportTrade[] = []): Report {
     date: row.date,
     totalAsset: row.totalasset,
     note: row.note || "",
-    screenshotUrl: row.screenshoturl || "",
+    screenshotUrl: row.screenshotpath ? `/api/reports/${encodeURIComponent(row.id)}/screenshot` : "",
     screenshotPath: row.screenshotpath || "",
     trades,
     createdAt: row.createdat,
@@ -286,8 +279,10 @@ function mapBenchmarkQuote(row: any): BenchmarkQuote {
   };
 }
 
+const USER_SELECT = "id,slug,name,nickname,bio,initcapital,avatarurl,avatarpath";
+
 function safeReportSelect() {
-  return "id,userid,date,totalasset,note,screenshoturl,screenshotpath,createdat";
+  return "id,userid,date,totalasset,note,screenshotpath,createdat";
 }
 
 async function getTradesForReports(reportIds: string[]) {
@@ -308,17 +303,17 @@ async function getTradesForReports(reportIds: string[]) {
 }
 
 export async function getUsers(): Promise<User[]> {
-  const rows = await restGet("users?select=*");
+  const rows = await restGet(`users?select=${USER_SELECT}`);
   return rows.map(mapUser);
 }
 
 export async function getUserBySlug(slug: string): Promise<User | undefined> {
-  const rows = await restGet(`users?select=*&slug=eq.${encodeURIComponent(slug)}`);
+  const rows = await restGet(`users?select=${USER_SELECT}&slug=eq.${encodeURIComponent(slug)}`);
   return rows[0] ? mapUser(rows[0]) : undefined;
 }
 
 export async function getUserById(id: string): Promise<User | undefined> {
-  const rows = await restGet(`users?select=*&id=eq.${encodeURIComponent(id)}`);
+  const rows = await restGet(`users?select=${USER_SELECT}&id=eq.${encodeURIComponent(id)}`);
   return rows[0] ? mapUser(rows[0]) : undefined;
 }
 
@@ -328,12 +323,12 @@ export async function updateUser(id: string, updates: Partial<Pick<User, "name" 
   if (updates.nickname !== undefined) body.nickname = updates.nickname;
   if (updates.bio !== undefined) body.bio = updates.bio;
   if (Object.keys(body).length === 0) return getUserById(id).then((user) => user || null);
-  const result = await restPatch(`users?id=eq.${encodeURIComponent(id)}`, body);
+  const result = await restPatch(`users?select=${USER_SELECT}&id=eq.${encodeURIComponent(id)}`, body);
   return result ? mapUser(result) : null;
 }
 
 export async function updateUserAvatar(id: string, avatarPath: string, avatarUrl: string): Promise<User | null> {
-  const result = await restPatch(`users?id=eq.${encodeURIComponent(id)}`, {
+  const result = await restPatch(`users?select=${USER_SELECT}&id=eq.${encodeURIComponent(id)}`, {
     avatarpath: avatarPath,
     avatarurl: avatarUrl,
   });
@@ -432,12 +427,11 @@ export async function updateReport(
   return getReportById(reportId).then((report) => report || null);
 }
 
-export async function updateReportScreenshot(reportId: string, userId: string, screenshotPath: string, screenshotUrl: string) {
+export async function updateReportScreenshot(reportId: string, userId: string, screenshotPath: string) {
   const report = await getReportById(reportId);
   if (!report || report.userId !== userId) return null;
   const result = await restPatch(`reports?id=eq.${encodeURIComponent(reportId)}`, {
     screenshotpath: screenshotPath,
-    screenshoturl: screenshotUrl,
   });
   return result ? getReportById(reportId) : null;
 }

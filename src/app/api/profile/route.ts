@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUserById, updateUser } from "@/lib/data";
+import { getSessionUserId, notSignedIn } from "@/lib/session";
 
 function cleanString(value: unknown, maxLength: number) {
   if (typeof value !== "string") return undefined;
@@ -7,8 +8,8 @@ function cleanString(value: unknown, maxLength: number) {
 }
 
 export async function GET(request: NextRequest) {
-  const userId = request.cookies.get("invest_user")?.value;
-  if (!userId) return NextResponse.json({ error: "未登录" }, { status: 401 });
+  const userId = await getSessionUserId(request);
+  if (!userId) return notSignedIn();
 
   const user = await getUserById(userId);
   if (!user) return NextResponse.json({ error: "用户不存在" }, { status: 404 });
@@ -25,8 +26,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function PUT(request: NextRequest) {
-  const userId = request.cookies.get("invest_user")?.value;
-  if (!userId) return NextResponse.json({ error: "未登录" }, { status: 401 });
+  const userId = await getSessionUserId(request);
+  if (!userId) return notSignedIn();
 
   const body = await request.json();
   const nickname = cleanString(body.nickname, 16);

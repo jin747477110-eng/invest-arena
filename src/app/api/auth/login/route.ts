@@ -1,25 +1,23 @@
 import { NextResponse } from "next/server";
-import { getUsers } from "@/lib/data";
+import { createSession } from "@/lib/session";
+import { SESSION_COOKIE, SESSION_COOKIE_OPTIONS, SESSION_MAX_AGE } from "@/lib/session-cookie";
 
 export async function POST(request: Request) {
-  const { username, password } = await request.json();
-  const users = await getUsers();
-  const user = users.find((u) => (u.slug === username || u.name === username) && u.password === password);
-
-  if (!user) {
+  const body = await request.json().catch(() => null);
+  const username = body?.username;
+  const password = body?.password;
+  if (typeof username !== "string" || !username || username.length > 128 ||
+      typeof password !== "string" || !password || new TextEncoder().encode(password).length > 72) {
     return NextResponse.json({ error: "用户名或密码错误" }, { status: 401 });
   }
 
-  const response = NextResponse.json({
-    ok: true,
-    user: { id: user.id, slug: user.slug, name: user.name, nickname: user.nickname },
-  });
+  const session = await createSession(username, password);
+  if (!session) {
+    return NextResponse.json({ error: "用户名或密码错误" }, { status: 401 });
+  }
 
-  response.cookies.set("invest_user", user.id, {
-    httpOnly: true,
-    maxAge: 60 * 60 * 24 * 30,
-    path: "/",
-  });
-
+  const { token, id, slug, name, nickname } = session;
+  const response = NextResponse.json({ ok: true, user: { id, slug, name, nickname } });
+  response.cookies.set(SESSION_COOKIE, token, { ...SESSION_COOKIE_OPTIONS, maxAge: SESSION_MAX_AGE });
   return response;
 }
